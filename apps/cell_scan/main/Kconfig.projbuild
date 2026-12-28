@@ -4,12 +4,4 @@ menu "cell_scan"
         default y
         help
             Marks a receive-only image (scripts/lab/fly.sh SCAN=1 flies it without the lab cell or a SIM).
-
-    config CELL_SCAN_NR_SIB1
-        bool "Read NR SIB1 with the shared receiver"
-        depends on SPIRAM
-        default n
-        help
-            Enables the optional SIB1 read on boards with PSRAM. The scan
-            workspace uses PSRAM to leave room for the shared receiver.
 endmenu

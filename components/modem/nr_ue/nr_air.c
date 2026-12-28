@@ -102,11 +102,12 @@ int nr_air_slot(struct nr_air *l, int n, uint16_t rnti, enum nr_kind kind, int8_
 	return rounds;
 }
 
-int nr_air_read_sib1(struct nr_air *l, int looks, uint8_t *out, size_t capacity)
+int nr_air_read_sib1(struct nr_air *l, int looks, int8_t *soft, uint8_t *out, size_t capacity)
 {
 	struct nr_run r = {0};
 	uint8_t block[NR_BLOCK];	/* The decoder also writes the CRC. */
-	memset(nr_radio_soft, 0, NR_SOFT);
+	if (!soft) return -EINVAL;
+	memset(soft, 0, NR_SOFT);
 	int n = nr_air_next(l, 3000);
 	while (looks > 0) {
 		const int look = (l->sfn0 * 10 + n) % 20 - l->camp.sib1_slot;
@@ -115,7 +116,7 @@ int nr_air_read_sib1(struct nr_air *l, int looks, uint8_t *out, size_t capacity)
 			continue;
 		}
 		looks--;
-		const int rounds = nr_air_slot(l, n, 0xffff, NR_SI, nr_radio_soft, NULL, &r, block);
+		const int rounds = nr_air_slot(l, n, 0xffff, NR_SI, soft, NULL, &r, block);
 		if (rounds > 0) {
 			const size_t bytes = (size_t)r.d.tbs / 8;
 			if (bytes > capacity) return -ENOSPC;
@@ -130,7 +131,7 @@ int nr_air_read_sib1(struct nr_air *l, int looks, uint8_t *out, size_t capacity)
 
 int nr_air_sib1(struct nr_air *l, int looks, uint8_t *out)
 {
-	const int bytes = nr_air_read_sib1(l, looks, out, NR_AIR_SIB1_BYTES);
+	const int bytes = nr_air_read_sib1(l, looks, nr_radio_soft, out, NR_AIR_SIB1_BYTES);
 	if (bytes <= 0) return bytes;
 	return nr_camp_sib1(&l->camp, out, bytes) || tune(l) ? -ENOTSUP : bytes;
 }

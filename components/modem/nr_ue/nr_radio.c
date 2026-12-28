@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* A slot on both cores (nr_radio.h): the capture runs through two banks, the third holds the tones and the decoder's memory. Core 1
  * changes the banks and transforms symbols in between, core 0 does whatever can be done. */
+#include <errno.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 
 #include "lte_phy_internal.h"
@@ -12,7 +14,13 @@
 
 bool esp_sdr_rx_gain_refresh(void);	/* esp_sdr_priv.h */
 
-static int16_t room[2][NR_ROOM] __attribute__((aligned(16)));
+static int16_t (*room)[NR_ROOM];
+
+static bool room_ready(void)
+{
+	if (!room) room = heap_caps_aligned_alloc(16, 2 * sizeof(*room), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	return room != NULL;
+}
 int8_t nr_radio_soft[NR_SOFT];
 struct nr_answer nr_radio_answer;
 nr_radio_capture_fn nr_radio_capture = esp_sdr_rx_capture_ring_at;
@@ -21,7 +29,7 @@ nr_radio_capture_fn nr_radio_capture = esp_sdr_rx_capture_ring_at;
 static uint8_t part[] = {1, 6, 11, 14};
 enum { parts = sizeof(part), transform_us = 330, reads_us = 90, touch_us = 40 };	/* a transform beside the capture takes up to 300, and reads the bank for the first third */
 
-float nr_radio_offset(struct nr_run *r) { return nr_run_offset(r, room[1]); }
+float nr_radio_offset(struct nr_run *r) { return room ? nr_run_offset(r, room[1]) : 0; }
 
 static struct esp_sdr_rx_ring ring;
 static struct nr_answer *answer;	/* to be built, or NULL */
@@ -108,6 +116,7 @@ int nr_radio_slot(struct nr_dl_slot *s, uint16_t rnti, enum nr_kind kind, uint64
 	       uint8_t *out)
 {
 	enum { wait_us = 20000, slack = 40, near_us = 100, cold_us = 400 };	/* cold: after a pause its start is no longer in the cache; beside other work it then took up to 190 */
+	if (!room_ready()) return -ENOMEM;
 	static uint64_t last;
 	const uint32_t near = sdr_cycles64() - last > 2 * sdr_us_to_cycles(1000) ? cold_us : near_us;
 	uint32_t at[parts];
@@ -164,6 +173,7 @@ int nr_radio_msg3(const struct nr_pusch *p, const uint8_t *block, int32_t lo_khz
 
 void nr_radio_request(void)
 {
+	if (!room_ready()) return;
 	nr_frame_join();
 	block_over = 1;
 	nr_pucch_begin(&nr_radio_answer, room[1]);

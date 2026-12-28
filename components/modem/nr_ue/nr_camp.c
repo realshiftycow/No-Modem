@@ -21,7 +21,7 @@ int nr_camp_ssb(struct nr_camp *c)
 int nr_camp_sib1(struct nr_camp *c, const uint8_t *data, int bytes)
 {
 	struct nr_sib1 *s = &c->sib;
-	if (nr_sib1_parse(data, (size_t)bytes, s) || !s->ra_coreset0 || !s->up.prbs || !s->ra_window_slots || s->up.scs || s->prach_index > 27) return -1;	/* no uplink or no access in it: not for a phone */
+	if (c->sib1_symbol || nr_sib1_parse(data, (size_t)bytes, s) || !s->ra_coreset0 || !s->up.prbs || !s->ra_window_slots || s->up.scs || s->prach_index > 27) return -1;	/* no uplink or no access in it: not for a phone */
 	c->rx.block0 = s->point_a - (c->coreset0 == 6 ? 12 : 16);
 	/* A connected phone's blocks count from the bandwidth part's start: within reach in steps of whole MHz and tones; CORESET 0 may touch the edge. */
 	while (s->down.prbs > NR_CORESET0_PRB && c->rx.tone0 + 12 * (s->carrier + s->down.prb - c->rx.block0) < -NR_REACH && c->rx.tone0 + NR_TONES + 200 <= 512)

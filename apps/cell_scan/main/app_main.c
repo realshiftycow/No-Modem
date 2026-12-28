@@ -2,10 +2,13 @@
 /* cell_scan: receive only. Lists the LTE cells the board hears (scan.c) and measures the board's crystal against
  * them; console commands on the "scan" task (core 1). */
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_idf_version.h"
+#include "esp_rom_crc.h"
 #include "esp_system.h"
 
 #include <esp_sdr/esp_sdr.h>
@@ -16,13 +19,9 @@
 #include "lab_shell.h"
 #include "lte_phy_internal.h"
 #include "bands.h"
+#include "nr_air.h"
 #include "scan.h"
 #include "sdr_os.h"
-
-#if CONFIG_CELL_SCAN_NR_SIB1
-#include "esp_rom_crc.h"
-#include "nr_air.h"
-#endif
 
 #define SCAN_CORE 1
 #define P sdr_console_printf
@@ -31,6 +30,7 @@ static const char build_stamp[] = LTE_BUILD_STAMP;
 static struct cell g_cells[SCAN_CELLS_MAX];
 static int g_n = -1;		/* cells of the last scan, -1: none yet */
 static bool g_stored;		/* the crystal value came from NVS */
+static bool g_nr_sib1;		/* PSRAM found: shared NR SIB1 path ready */
 static int g_start_rc = -1;	/* scan_task's start: 0 once the radio and the scan buffers are up */
 
 /* Every FDD band the radio reaches (1840-2780 MHz), as kHz ranges. */
@@ -126,7 +126,6 @@ static void cmd_xtal(char **w, int n)
 	}
 }
 
-#if CONFIG_CELL_SCAN_NR_SIB1
 static void read_nr_sib1(void)
 {
 	int count;
@@ -146,7 +145,8 @@ static void read_nr_sib1(void)
 		uint8_t block[NR_AIR_SIB1_BYTES];
 		const int rc = nr_air_start(&link, f->t_pss, f->c.sfn, f->c.half, f->hz,
 					    esp_sdr_get_freq_corr_ppb());
-		const int bytes = rc ? rc : nr_air_read_sib1(&link, 200, block, sizeof(block));
+		_Static_assert(CS_PSS_FLOATS * sizeof(float) >= NR_SOFT, "scan_work[0] holds NR soft bits");
+		const int bytes = rc ? rc : nr_air_read_sib1(&link, 200, (int8_t *)scan_work[0], block, sizeof(block));
 		esp_sdr_fastlock_enable(0); /* The scanner tunes between whole MHz. */
 		if (bytes <= 0) {
 			P("SIB1: PCI %d: not read (%d; CORESET0 %d, SS0 %d)\n",
@@ -159,13 +159,18 @@ static void read_nr_sib1(void)
 		}
 		const unsigned long checksum = esp_rom_crc32_le(0, block, (uint32_t)bytes);
 		struct nr_sib1 sib;
-		if (nr_sib1_parse(block, (size_t)bytes, &sib))
-			P("SIB1: PCI %d: %d CRC-valid bytes, checksum %08lx, unsupported fields\n", f->c.pci, bytes, checksum);
+		const bool supported = nr_sib1_parse(block, (size_t)bytes, &sib) == 0;
+		char plmn[24] = "";
+		if (sib.networks > 0 && sib.mcc >= 0 && sib.mnc_digits >= 2 && sib.mnc_digits <= 3)
+			snprintf(plmn, sizeof(plmn), ", PLMN %03d/%0*d", sib.mcc, sib.mnc_digits, sib.mnc);
+		if (supported)
+			P("SIB1: PCI %d: %d CRC-valid bytes, checksum %08lx%s, %d PLMN(s)\n",
+			  f->c.pci, bytes, checksum, plmn, sib.networks);
 		else
-			P("SIB1: PCI %d: %d CRC-valid bytes, checksum %08lx, %d PLMN(s)\n", f->c.pci, bytes, checksum, sib.networks);
+			P("SIB1: PCI %d: %d CRC-valid bytes, checksum %08lx%s, unsupported fields\n",
+			  f->c.pci, bytes, checksum, plmn);
 	}
 }
-#endif
 
 /* nr | nr <band> | nr <MHz> [sib1] */
 static void cmd_nr(char **w, int n)
@@ -177,16 +182,12 @@ static void cmd_nr(char **w, int n)
 		P("usage: nr [band | MHz [sib1]]\n");
 		return;
 	}
-#if !CONFIG_CELL_SCAN_NR_SIB1
-	if (n == 3) {
-		P("SIB1: build with CONFIG_CELL_SCAN_NR_SIB1 on a board with PSRAM\n");
+	if (n == 3 && !g_nr_sib1) {
+		P("SIB1: needs a board with PSRAM\n");
 		return;
 	}
-#endif
 	nr_scan(v < 1000.0f ? (int)v : 0, v < 1000.0f ? 0 : (int32_t)lroundf(v * 1000.0f), g_stored);
-#if CONFIG_CELL_SCAN_NR_SIB1
 	if (n == 3) read_nr_sib1();
-#endif
 }
 
 /* The commands that need the radio or the scan buffers (scan_init). */
@@ -248,21 +249,22 @@ static void scan_task(void *arg)
 	/* About 21 MHz wide: a 20 MHz cell passes. At 0 (69 MHz) carriers 16 and 32 MHz away fold onto the PBCH. */
 	if (rc == 0) rc = esp_sdr_rx_set_lpf(32);
 	if (rc == 0) rc = esp_sdr_rx_set_gain(40);
-#if CONFIG_CELL_SCAN_NR_SIB1
 	if (rc == 0) {
-		nr_front_init();
-		/* Keep the scan workspace out of internal RAM when possible so the
-		 * shared NR receiver and the PHY worker still fit. */
-		float *work = heap_caps_aligned_alloc(16, SCAN_FLOATS * sizeof(*work),
-						     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+		float *work = NULL;
+		if (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0) {
+			/* Keep the scan workspace in PSRAM so the shared NR receiver and PHY worker fit. */
+			work = heap_caps_aligned_alloc(16, SCAN_FLOATS * sizeof(*work),
+						       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+			if (work) {
+				nr_front_init();
+				g_nr_sib1 = true;
+			}
+		}
 		rc = scan_init(work);
 	}
-#else
-	if (rc == 0) rc = scan_init(NULL);
-#endif
 	g_start_rc = rc;
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
-	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], nr [band | MHz], lock <MHz> [PCI], "
+	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], nr [band | MHz [sib1]], lock <MHz> [PCI], "
 	       "xtal [set <ppb> | clear], selftest, diag <MHz>\n", (long)ppb, g_stored ? "stored" : "not measured yet");
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);

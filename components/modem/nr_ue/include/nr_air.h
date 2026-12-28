@@ -30,9 +30,9 @@ float nr_air_up_hz(const struct nr_air *l, int mhz);
 /* Slot n, as nr_radio_slot(); -ETIME: too late for it. A message for rnti moves the time. */
 int nr_air_slot(struct nr_air *l, int n, uint16_t rnti, enum nr_kind kind, int8_t *soft, struct nr_answer *ack, struct nr_run *r, uint8_t *out);
 enum { NR_AIR_SIB1_BYTES = NR_BLOCK - 2 }; /* Payload without the CRC. */
-/* Read the SIB1 transport block without preparing the uplink. Its byte count,
- * 0 if not read, or -errno (-ENOSPC if the output buffer is too small). */
-int nr_air_read_sib1(struct nr_air *l, int looks, uint8_t *out, size_t capacity);
+/* Read the SIB1 transport block without preparing the uplink. soft: NR_SOFT bytes (16-byte aligned).
+ * Returns payload byte count, 0 if not read, or -errno (-ENOSPC if out is too small). */
+int nr_air_read_sib1(struct nr_air *l, int looks, int8_t *soft, uint8_t *out, size_t capacity);
 /* SIB1 within `looks` looks (2 a 20 ms), into camp.sib. out: NR_BLOCK bytes. Its bytes, 0: not read, or -errno (-ENOTSUP: read, but not a
  * cell for this phone). */
 int nr_air_sib1(struct nr_air *l, int looks, uint8_t *out);
