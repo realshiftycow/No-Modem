@@ -214,6 +214,27 @@ equipment I could test every evening. Sponsors make that possible:
 - ✅ **Bought, thanks to sponsors:** a Samsung Galaxy phone. It joins the S3's own cell, so that side is tested with a real phone.
 - 🎯 **Next big target:** two bladeRF 2.0 radios, one as a reference cell and one as a reference phone.
 
+## Broadcast cell reselection priorities (SIB3/5/6/7)
+
+Besides SIB1 (PLMN, TAC, cell identity), the scanner decodes the cell reselection priorities broadcast in
+**SIB3** (serving frequency), **SIB5** (inter-frequency LTE neighbours), **SIB6** and **SIB7** (legacy 3G/2G
+neighbours). They are read from the broadcast (no SIM, no attach) and printed with the scan:
+
+The sweep is off by default (`prio on` at the console turns it on): it reads up to 16 extra SI captures per
+cell, so a scan is much slower with it.
+
+A `legacy` priority higher than `lte` in the same cell is the 2G-downgrade indicator. The scanner prints both
+numbers and leaves the verdict to the reader: it is a passive observer, not a detector with an opinion.
+Each cell's JSON line carries the same two values (`lte_prio`, `legacy_prio`). A SIB-Type in SIB1's
+schedulingInfoList that this version does not know (SIB19 and newer, an extension addition) is skipped: the SIB1
+is still read (PLMN, TAC, band).
+
+The decoders (`esp_sdr_sib3_parse` and the same for 5, 6 and 7) are in
+`components/common/lte_phy/system_info.c`, the scanner read in
+`apps/cell_scan/main/scan.c`, and the schedule mask from SIB1's `schedulingInfoList` in `apps/cell_scan/main/sib1.c`.
+Golden-vector host tests (no radio or ESP-IDF; `make -C tests test`) feed the parsers UPER payloads generated with
+`scripts/gen_sib_vectors.py` (`asn1tools` plus the 3GPP TS 36.331 ASN.1, not vendored here).
+
 **[❤️ Sponsor NoModem](https://github.com/sponsors/jonathanmuller)**
 
 Thank you to everyone who sponsored, and a big thank you to the professor who lets me use the lab's test cell between their own

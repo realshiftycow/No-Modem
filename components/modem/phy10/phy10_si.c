@@ -116,7 +116,8 @@ static int read_sib1(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *b
 
 static int read_sib2(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *burst)
 {
-	unsigned period = info->sib1.si_period_frames * 10;
+	unsigned period = esp_sdr_si_period_ms(info->sib1.si_period_frames);
+	if (!period) return -ENOMSG; /* si-Periodicity 7: no sweep (next_subframe divides by the period) */
 	unsigned phase = (period - info->sfn * 10 % period) % period;
 	unsigned window = info->sib1.si_window_ms;
 	enum { recorded_offset = 2, preferred_attempts = 3 };
@@ -130,7 +131,7 @@ static int read_sib2(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *b
 		uint64_t expected = info->frame_start + frame_offset * (uint64_t)cycles_per_subframe;
 		int start;
 		if (capture_si(burst, expected, &start) != 0) continue;
-		uint8_t payload[96];
+		uint8_t payload[ESP_SDR_SI_MAX_BYTES];
 		int len = esp_sdr_si_from_capture(burst->words, burst->count, start, offset % 10, payload, sizeof(payload));
 		if (len <= 0) continue;
 		int ret = esp_sdr_sib2_parse(payload, len, &info->rach);
