@@ -25,6 +25,8 @@ struct nr_sib1 {
 	int pucch_set, pucch_hopping, pucch_hopping_id;
 	bool transform_precoding;		/* Msg3 as DFT-s-OFDM */
 };
+/* The BCCH-DL-SCH message choice (38.331): c1, systemInformationBlockType1. */
+static inline bool nr_sib1_message(const uint8_t *data, size_t bytes) { return bytes && (data[0] >> 6) == 1; }
 /* 0, or -1: not a SIB1, or a part that is not read is in the way. In nr_l3 (nr_rrc.c). */
 int nr_sib1_parse(const uint8_t *data, size_t bytes, struct nr_sib1 *s);
 #endif

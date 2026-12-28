@@ -27,6 +27,12 @@ If the board's only USB port goes through a USB-UART chip (CH343, CP2102) instea
 `idf.py -D CONSOLE_UART=1 set-target esp32s3`: the console then runs on UART0 (115200 baud), the port that chip
 gives you.
 
+To enable NR SIB1 on a board with PSRAM, build the scanner with a separate configuration.
+
+```sh
+idf.py -B build-sib1 -D SDKCONFIG=build-sib1/sdkconfig -D SDKCONFIG_DEFAULTS=sdkconfig.sib1 build
+```
+
 **Commands** at the `lte>` prompt:
 
 | Command | What |
@@ -34,7 +40,8 @@ gives you.
 | `scan` | Every 100 kHz of the FDD downlink bands the radio reaches (1840-1880, 1930-2020, 2110-2200, 2350-2360, 2620-2690 MHz); any key stops it (every `scan` form), the table then shows what it found so far |
 | `scan <band>` | The full reachable range of one band, e.g. `scan 4` (2110–2155 MHz) or `scan 41` (TDD, 2496–2690 MHz). On shared frequencies a cell may be labelled with another band until SIB1 identifies it. |
 | `scan <from> <to>` | A range in MHz, e.g. `scan 2110 2170` |
-| `nr` / `nr <band>` / `nr <MHz>` | 5G NR cells (n1, n3 above 1840 MHz, n7, n25, n30, n34, n38-n41, n66, n70): SSB frequency, PCI, signal and the MIB. Faster after an LTE `scan` has stored the crystal. No SIB1, so no operator name |
+| `nr` / `nr <band>` / `nr <MHz>` | 5G NR cells (n1, n3 above 1840 MHz, n7, n25, n30, n34, n38-n41, n66, n70): SSB frequency, PCI, signal and the MIB. Faster after an LTE `scan` has stored the crystal. |
+| `nr <MHz> sib1` | With SIB1 enabled, also try the shared receive-only downlink path. This path uses 15 kHz SCS and a single-symbol 48-PRB CORESET0 (index 6 or 7), including the symbol-2 SearchSpace0 index 11. Reports the SIB1 checksum and the PLMN count when the shared parser supports the cell configuration. |
 | `lock <MHz> [PCI]` | Signal meter for the strongest cell there (or that PCI), a line about every second; any key stops |
 | `xtal` / `xtal set <ppb>` / `xtal clear` | Show / store by hand (a value you measured, e.g. with `ppb` below and `lock`) / forget the crystal correction |
 | `selftest` | Made-up cells through the detector: should end with `0 wrong` and `0 phantoms` |

@@ -18,7 +18,7 @@ struct nr_answer nr_radio_answer;
 nr_radio_capture_fn nr_radio_capture = esp_sdr_rx_capture_ring_at;
 
 /* The symbols before each change: the control symbol alone, then as many as leave the core that changes the banks time for a transform. */
-static const uint8_t part[] = {1, 6, 11, 14};
+static uint8_t part[] = {1, 6, 11, 14};
 enum { parts = sizeof(part), transform_us = 330, reads_us = 90, touch_us = 40 };	/* a transform beside the capture takes up to 300, and reads the bank for the first third */
 
 float nr_radio_offset(struct nr_run *r) { return nr_run_offset(r, room[1]); }
@@ -114,7 +114,8 @@ int nr_radio_slot(struct nr_dl_slot *s, uint16_t rnti, enum nr_kind kind, uint64
 	uint8_t *work = (uint8_t *)esp_sdr_rx_ring_bank(2);
 	const uint32_t *bank[2] = {esp_sdr_rx_ring_bank(0), esp_sdr_rx_ring_bank(1)};
 	_Static_assert(sizeof(*s->tones) * 14 + NR_DL_MEM <= 65536, "the work fits a bank");
-	/* Changes in the middle of a prefix. */
+	/* Changes in the middle of a prefix. Keep the control symbol in the first bank. */
+	part[0] = (uint8_t)(r->look ? 1 : s->control_symbol + 1);
 	for (int k = 0; k < parts; k++) at[k] = (uint32_t)(nr_symbol_end(s, part[k] - 1) + (k + 1 < parts ? 38 : 0));
 	s->tones = (void *)work;
 	s->count = (int)at[parts - 1];

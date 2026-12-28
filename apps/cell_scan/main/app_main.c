@@ -19,6 +19,11 @@
 #include "scan.h"
 #include "sdr_os.h"
 
+#if CONFIG_CELL_SCAN_NR_SIB1
+#include "esp_rom_crc.h"
+#include "nr_air.h"
+#endif
+
 #define SCAN_CORE 1
 #define P sdr_console_printf
 
@@ -121,11 +126,67 @@ static void cmd_xtal(char **w, int n)
 	}
 }
 
-/* nr | nr <band> | nr <MHz> */
+#if CONFIG_CELL_SCAN_NR_SIB1
+static void read_nr_sib1(void)
+{
+	int count;
+	const struct nr_found *cells = nr_scan_found(&count);
+	for (int i = 0; i < count; i++) {
+		const struct nr_found *f = &cells[i];
+		if (!f->c.mib) continue;
+		if (f->u != 1 || f->c.scs != 15) {
+			P("SIB1: PCI %d: shared receiver requires 15 kHz SCS\n", f->c.pci);
+			continue;
+		}
+		struct nr_air link = {.camp = {
+			.ssb_khz = f->khz, .pci = f->c.pci, .ssb = f->c.ssb,
+			.kssb = f->c.kssb, .coreset0 = f->c.coreset0, .ss0 = f->c.ss0,
+			.first_pilot = f->c.dmrs,
+		}};
+		uint8_t block[NR_AIR_SIB1_BYTES];
+		const int rc = nr_air_start(&link, f->t_pss, f->c.sfn, f->c.half, f->hz,
+					    esp_sdr_get_freq_corr_ppb());
+		const int bytes = rc ? rc : nr_air_read_sib1(&link, 200, block, sizeof(block));
+		esp_sdr_fastlock_enable(0); /* The scanner tunes between whole MHz. */
+		if (bytes <= 0) {
+			P("SIB1: PCI %d: not read (%d; CORESET0 %d, SS0 %d)\n",
+			  f->c.pci, bytes, f->c.coreset0, f->c.ss0);
+			continue;
+		}
+		if (!nr_sib1_message(block, (size_t)bytes)) {
+			P("SIB1: PCI %d: CRC-valid system information was not SIB1\n", f->c.pci);
+			continue;
+		}
+		const unsigned long checksum = esp_rom_crc32_le(0, block, (uint32_t)bytes);
+		struct nr_sib1 sib;
+		if (nr_sib1_parse(block, (size_t)bytes, &sib))
+			P("SIB1: PCI %d: %d CRC-valid bytes, checksum %08lx, unsupported fields\n", f->c.pci, bytes, checksum);
+		else
+			P("SIB1: PCI %d: %d CRC-valid bytes, checksum %08lx, %d PLMN(s)\n", f->c.pci, bytes, checksum, sib.networks);
+	}
+}
+#endif
+
+/* nr | nr <band> | nr <MHz> [sib1] */
 static void cmd_nr(char **w, int n)
 {
-	const float v = n == 2 ? strtof(w[1], NULL) : 0.0f;
+	char *end;
+	const float v = n > 1 ? strtof(w[1], &end) : 0.0f;
+	if ((n > 1 && (end == w[1] || *end || !isfinite(v) || v < 0.0f || v > 3000.0f)) ||
+	    (n == 3 && (v < 1000.0f || strcmp(w[2], "sib1")))) {
+		P("usage: nr [band | MHz [sib1]]\n");
+		return;
+	}
+#if !CONFIG_CELL_SCAN_NR_SIB1
+	if (n == 3) {
+		P("SIB1: build with CONFIG_CELL_SCAN_NR_SIB1 on a board with PSRAM\n");
+		return;
+	}
+#endif
 	nr_scan(v < 1000.0f ? (int)v : 0, v < 1000.0f ? 0 : (int32_t)lroundf(v * 1000.0f), g_stored);
+#if CONFIG_CELL_SCAN_NR_SIB1
+	if (n == 3) read_nr_sib1();
+#endif
 }
 
 /* The commands that need the radio or the scan buffers (scan_init). */
@@ -144,7 +205,7 @@ static bool run(char **w, int n)
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3))
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
-	else if (!strcmp(w[0], "nr") && n <= 2) cmd_nr(w, n);
+	else if (!strcmp(w[0], "nr") && n <= 3) cmd_nr(w, n);
 	else if (!strcmp(w[0], "xtal")) cmd_xtal(w, n);
 	else if (!strcmp(w[0], "selftest")) scan_selftest();
 	else if (!strcmp(w[0], "diag") && n == 2) { /* one raster point, every step printed; the crystal is not stored */
@@ -187,7 +248,18 @@ static void scan_task(void *arg)
 	/* About 21 MHz wide: a 20 MHz cell passes. At 0 (69 MHz) carriers 16 and 32 MHz away fold onto the PBCH. */
 	if (rc == 0) rc = esp_sdr_rx_set_lpf(32);
 	if (rc == 0) rc = esp_sdr_rx_set_gain(40);
+#if CONFIG_CELL_SCAN_NR_SIB1
+	if (rc == 0) {
+		nr_front_init();
+		/* Keep the scan workspace out of internal RAM when possible so the
+		 * shared NR receiver and the PHY worker still fit. */
+		float *work = heap_caps_aligned_alloc(16, SCAN_FLOATS * sizeof(*work),
+						     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+		rc = scan_init(work);
+	}
+#else
 	if (rc == 0) rc = scan_init(NULL);
+#endif
 	g_start_rc = rc;
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], nr [band | MHz], lock <MHz> [PCI], "
