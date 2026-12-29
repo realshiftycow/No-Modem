@@ -80,6 +80,8 @@ jobs:
           "$RUNNER_TEMP/pll"
       - name: "lte_sec: published test vectors"
         run: sh components/common/lte_sec/host/build.sh run
+      - name: "sms: GSM-7, UCS-2/UTF-8, alphanumeric OA and UDH concat"
+        run: sh components/common/sms/host/run.sh -fsanitize=address,undefined -fno-sanitize-recover=all
       - name: "4G cell: core, sign-in, whole connection"
         run: sh components/tower/core/host/build.sh run
       - name: "4G cell: internet through a PC"

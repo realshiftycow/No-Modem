@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Text messages, the same in 4G and 5G (and 3G): what a NAS transport carries is a CP message of TS 24.011, in it RP and the TPDU of
- * TS 23.040. 7 bit letters. No heap, no log. */
+ * TS 23.040. GSM-7 (with extensions) and UCS-2 (UTF-8), alphanumeric senders, concatenated UDH. No heap, no log. */
 #ifndef SMS_H_
 #define SMS_H_
 #include <stdbool.h>
@@ -14,8 +14,10 @@ void nr_digits(const uint8_t *bcd, size_t digits, char *out);
 enum nr_text_kind { NR_TEXT_NONE, NR_TEXT_MESSAGE, NR_TEXT_CP_ACK, NR_TEXT_REPORT, NR_TEXT_FAILED };
 struct nr_text {
 	uint8_t kind, ti, ref;
-	char number[21], text[161];
+	char number[21], text[216];
 	uint8_t header, protocol, coding, user_size;	/* as they came, for nr_text_forward(): user points into the message read */
+	uint16_t concat_ref;				/* UDH concatenated SMS (IEI 0x00 / 0x08); 0 when single-part */
+	uint8_t concat_part, concat_total;		/* 1..concat_total, or 0 when single-part */
 	const uint8_t *user;
 };
 size_t nr_text_write(bool from_cell, uint8_t ti, uint8_t ref, const char *center, const char *number, const char *text, uint8_t *out, size_t capacity);
