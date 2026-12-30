@@ -299,10 +299,11 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo, bool t
 		const uint32_t sf = lte20_rx_next(&cell, 20, (unsigned)(c->sfn % 2) * 10U + 5U, 2000);
 		struct lte20_control control = {0};
 		uint8_t payload[256];
-		const int len = lte20_rx_block(&cell, sf, 0xffff, payload, sizeof(payload), &control);
+		const int len = lte20_rx_sib1(&cell, sf, payload, sizeof(payload), &control);
 		if (scan_diag) {
 			P("diag   SIB1 20 MHz try %d: %d (CFI %d, PCFICH %.2f, SNR %.1f dB)", attempt, len, control.cfi,
 			  control.pcfich_quality, control.snr_db);
+			if (control.sib1_1c) P(" DCI 1C, %u PRB, RV %u", control.dl.nprb, control.dl.rv);
 			if (tdd) P(" TDD m_i %d", m);
 			P("\n");
 		}
